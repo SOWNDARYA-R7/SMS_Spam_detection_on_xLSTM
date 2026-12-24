@@ -1,7 +1,6 @@
 import pickle
 import torch
 
-from pathlib import Path
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
@@ -104,35 +103,6 @@ def health_check():
         "model_loaded": model is not None,
         "vocab_size": len(vocab.word2idx) if vocab is not None else 0,
         "device": str(DEVICE),
-        "architecture": "xLSTM (3x mLSTM + 1x sLSTM, 4 Heads)",
-        "embedding_dim": 128,
-        "max_seq_len": MAX_LEN
-    }
-
-
-@app.get("/api/metrics")
-def get_metrics():
-    return {
-        "model": "xLSTM (proposed)",
-        "accuracy": 94.70,
-        "precision": 0.7419,
-        "recall": 0.9262,
-        "f1_score": 0.8239,
-        "confusion_matrix": {
-            "true_negative": 917,
-            "false_positive": 48,
-            "false_negative": 11,
-            "true_positive": 138,
-            "total_samples": 1114
-        },
-        "baselines": [
-            {"model": "TF-IDF + SVM", "accuracy": 98.38, "precision": 0.9712, "recall": 0.9060, "f1_score": 0.9375},
-            {"model": "LSTM", "accuracy": 97.85, "precision": 0.9771, "recall": 0.8591, "f1_score": 0.9143},
-            {"model": "GRU", "accuracy": 97.67, "precision": 0.9767, "recall": 0.8456, "f1_score": 0.9065},
-            {"model": "Bi-LSTM", "accuracy": 97.31, "precision": 0.9542, "recall": 0.8389, "f1_score": 0.8929},
-            {"model": "XGBoost", "accuracy": 96.23, "precision": 1.0000, "recall": 0.7181, "f1_score": 0.8359},
-            {"model": "xLSTM (Proposed)", "accuracy": 94.70, "precision": 0.7419, "recall": 0.9262, "f1_score": 0.8239}
-        ]
     }
 
 

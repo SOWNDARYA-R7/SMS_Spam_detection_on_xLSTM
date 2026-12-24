@@ -1,45 +1,36 @@
-import React from 'react';
-import { 
-  IconShield, 
-  IconActivity, 
-  IconBarChart, 
-  IconLayers, 
-  IconHistory, 
-  IconSun, 
-  IconMoon, 
-  IconZap,
-  IconCpu
+import {
+  IconShield,
+  IconActivity,
+  IconHistory,
+  IconSun,
+  IconMoon,
+  IconZap
 } from './Icons';
 
-export default function Header({ 
-  activeTab, 
-  setActiveTab, 
-  theme, 
-  setTheme, 
-  apiStatus, 
-  latency, 
-  historyCount = 0 
-}) {
-  const tabs = [
-    { id: 'inspector', label: 'Live Inspector', icon: IconShield },
-    { id: 'batch', label: 'Batch Scanner', icon: IconZap },
-    { id: 'benchmarks', label: 'Model Benchmarks', icon: IconBarChart },
-    { id: 'architecture', label: 'xLSTM Architecture', icon: IconLayers },
-    { id: 'history', label: 'Audit Log', icon: IconHistory, count: historyCount }
-  ];
+const TABS = [
+  { id: 'inspector', label: 'Live Inspector', icon: IconShield },
+  { id: 'batch', label: 'Batch Scanner', icon: IconZap },
+  { id: 'history', label: 'History', icon: IconHistory }
+];
 
+export default function Header({
+  activeTab,
+  setActiveTab,
+  theme,
+  setTheme,
+  latency,
+  historyCount = 0
+}) {
   return (
     <header className="dashboard-header">
       <div className="header-top">
         <div className="brand-group">
           <div className="brand-icon-wrap">
-            <IconShield size={24} className="brand-shield-icon" />
+            <IconShield size={22} />
           </div>
           <div className="brand-text">
-            <div className="brand-title-row">
-              <h1>xLSTM Sentinel</h1>
-            </div>
-            <p>Enterprise SMS Threat Intelligence & Neural Sequence Defense</p>
+            <h1>xLSTM Sentinel</h1>
+            <p>SMS Spam Detection Dashboard</p>
           </div>
         </div>
 
@@ -50,13 +41,7 @@ export default function Header({
             <span className="telemetry-val">{latency ? `${latency}ms` : '--'}</span>
           </div>
 
-          <div className="telemetry-pill architecture-pill">
-            <IconCpu size={14} className="telemetry-icon" />
-            <span className="telemetry-label">Engine:</span>
-            <span className="telemetry-val">4-Block xLSTM</span>
-          </div>
-
-          <button 
+          <button
             className="theme-toggle-btn"
             onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
             title={`Switch to ${theme === 'dark' ? 'light' : 'dark'} mode`}
@@ -68,23 +53,19 @@ export default function Header({
       </div>
 
       <nav className="dashboard-nav">
-        {tabs.map((tab) => {
-          const Icon = tab.icon;
-          const isActive = activeTab === tab.id;
-          return (
-            <button
-              key={tab.id}
-              className={`nav-tab-btn ${isActive ? 'active' : ''}`}
-              onClick={() => setActiveTab(tab.id)}
-            >
-              <Icon size={16} />
-              <span>{tab.label}</span>
-              {typeof tab.count === 'number' && tab.count > 0 && (
-                <span className="tab-badge">{tab.count}</span>
-              )}
-            </button>
-          );
-        })}
+        {TABS.map(({ id, label, icon: Icon }) => (
+          <button
+            key={id}
+            className={`nav-tab-btn ${activeTab === id ? 'active' : ''}`}
+            onClick={() => setActiveTab(id)}
+          >
+            <Icon size={16} />
+            <span>{label}</span>
+            {id === 'history' && historyCount > 0 && (
+              <span className="tab-badge">{historyCount}</span>
+            )}
+          </button>
+        ))}
       </nav>
     </header>
   );

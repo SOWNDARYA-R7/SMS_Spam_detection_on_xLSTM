@@ -1,27 +1,26 @@
-import React, { useState } from 'react';
-import { 
-  IconZap, 
-  IconShieldAlert, 
-  IconShieldCheck, 
-  IconDownload, 
-  IconTrash, 
-  IconSearch, 
-  IconSparkles,
+import { useState } from 'react';
+import {
+  IconZap,
+  IconShieldAlert,
+  IconShieldCheck,
+  IconDownload,
+  IconTrash,
+  IconSearch,
   IconAlertCircle
 } from './Icons';
 
 const SAMPLE_BATCH = [
-  "URGENT: Your account has been compromised. Verify identity immediately at http://secure-bank.cc",
-  "Hey mate, are we still meeting tomorrow for lunch at 1 PM?",
+  'URGENT: Your account has been compromised. Verify identity immediately at http://secure-bank.cc',
+  'Hey mate, are we still meeting tomorrow for lunch at 1 PM?',
   "WINNER! You've been selected for a $5,000 Walmart gift card! Call 09061701461 to claim your reward.",
-  "Your delivery order from Amazon has shipped and will arrive Thursday by 8pm. Track at amazon.com/orders",
-  "FREE ENTRY to win a £500 cash prize! Text WIN to 80082. T&Cs apply.",
-  "Mom: Can you pick up milk and bread on your way home?",
-  "CRITICAL ALERT: IRS notice pending against your SSN. Call 800-441-2919 immediately to avoid arrest.",
-  "Your Uber driver is arriving in a Silver Toyota Camry (License Plate: 7XYZ92)."
+  'Your delivery order from Amazon has shipped and will arrive Thursday by 8pm. Track at amazon.com/orders',
+  'FREE ENTRY to win a £500 cash prize! Text WIN to 80082. T&Cs apply.',
+  'Mom: Can you pick up milk and bread on your way home?',
+  'CRITICAL ALERT: IRS notice pending against your SSN. Call 800-441-2919 immediately to avoid arrest.',
+  'Your Uber driver is arriving in a Silver Toyota Camry (License Plate: 7XYZ92).'
 ];
 
-export default function BatchScanner({ onScanComplete }) {
+export default function BatchScanner({ apiUrl, onScanComplete }) {
   const [rawText, setRawText] = useState('');
   const [loading, setLoading] = useState(false);
   const [results, setResults] = useState([]);
@@ -29,161 +28,125 @@ export default function BatchScanner({ onScanComplete }) {
   const [searchQuery, setSearchQuery] = useState('');
   const [error, setError] = useState('');
 
-  const loadSampleBatch = () => {
-    setRawText(SAMPLE_BATCH.join('\n\n'));
-    setResults([]);
-    setError('');
-  };
-
-  const clearAll = () => {
-    setRawText('');
-    setResults([]);
-    setError('');
-  };
+  const lines = rawText.split('\n').map((l) => l.trim()).filter(Boolean);
 
   const runBatchScan = async () => {
-    const lines = rawText
-      .split('\n')
-      .map(l => l.trim())
-      .filter(l => l.length > 0);
-
     if (lines.length === 0) {
-      setError('Please input at least one SMS message (one per line).');
+      setError('Enter at least one SMS message (one per line).');
       return;
     }
 
     setLoading(true);
     setError('');
+    const start = performance.now();
 
     try {
-      // First attempt fast /api/predict/batch endpoint
-      const API_URL = import.meta.env.VITE_API_URL;
-
-        const response = await fetch(`${API_URL}/api/predict/batch`, {
+      const response = await fetch(`${apiUrl}/api/predict/batch`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ messages: lines })
       });
 
-      if (response.ok) {
-        const data = await response.json();
-        setResults(data.results || []);
-        
-        // Notify audit history
-        if (onScanComplete && data.results) {
-          data.results.forEach((item, idx) => {
-            onScanComplete({
-              id: Date.now() + idx,
-              timestamp: new Date().toLocaleTimeString(),
-              message: item.message,
-              prediction: item.prediction,
-              confidence: item.confidence,
-              spamProbability: item.spam_probability,
-              hamProbability: item.ham_probability,
-              latency: 12
-            });
-          });
-        }
-      } else {
-        // Fallback to parallel individual calls
-        const promises = lines.map(async (msg, index) => {
-          const res = await fetch(`${API_URL}/predict`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ message: msg })
-          });
-          const d = await res.json();
-          return {
-            index,
-            message: msg,
-            prediction: d.prediction,
-            confidence: d.confidence,
-            ham_probability: d.ham_probability,
-            spam_probability: d.spam_probability
-          };
-        });
-
-        const batchRes = await Promise.all(promises);
-        setResults(batchRes);
+      if (!response.ok) {
+        throw new Error('Batch request failed. Ensure the backend server is running.');
       }
+
+      const data = await response.json();
+      const batchResults = data.results || [];
+      const avgLatency = Math.round((performance.now() - start) / Math.max(batchResults.length, 1));
+      setResults(batchResults);
+
+      batchResults.forEach((item, idx) => {
+        onScanComplete?.({
+          id: Date.now() + idx,
+          timestamp: new Date().toLocaleTimeString(),
+          message: item.message,
+          prediction: item.prediction,
+          confidence: item.confidence,
+          spamProbability: item.spam_probability,
+          hamProbability: item.ham_probability,
+          latency: avgLatency
+        });
+      });
     } catch (err) {
-      setError(err.message || 'Error processing batch messages. Ensure FastAPI server is running.');
+      setError(err.message || 'Unable to connect to the backend.');
     } finally {
       setLoading(false);
     }
   };
 
   const exportCSV = () => {
-    if (results.length === 0) return;
-    const headers = ['Index', 'Classification', 'Confidence (%)', 'Spam Prob (%)', 'Ham Prob (%)', 'Message'];
-    const rows = results.map(r => [
-      r.index + 1,
-      r.prediction,
-      r.confidence,
-      r.spam_probability,
-      r.ham_probability,
-      `"${r.message.replace(/"/g, '""')}"`
+    if (!results.length) return;
+    const escapeCsv = (val) => `"${String(val ?? '').replace(/\r?\n/g, ' ').replace(/"/g, '""')}"`;
+    const headers = ['#', 'Prediction', 'Confidence (%)', 'Spam (%)', 'Ham (%)', 'Message'];
+    const rows = results.map((r, i) => [
+      i + 1,
+      escapeCsv(r.prediction),
+      r.confidence ?? 0,
+      r.spam_probability ?? 0,
+      r.ham_probability ?? 0,
+      escapeCsv(r.message)
     ]);
-
-    const csvContent = 'data:text/csv;charset=utf-8,' + [headers.join(','), ...rows.map(e => e.join(','))].join('\n');
-    const encodedUri = encodeURI(csvContent);
+    const csv = [headers.join(','), ...rows.map((r) => r.join(','))].join('\r\n');
+    const blob = new Blob([`\uFEFF${csv}`], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
-    link.setAttribute('href', encodedUri);
-    link.setAttribute('download', `xlstm_batch_scan_${Date.now()}.csv`);
+    link.href = url;
+    link.download = `xlstm_batch_${Date.now()}.csv`;
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
+    URL.revokeObjectURL(url);
   };
 
-  // Filtered Results
-  const filteredResults = results.filter(item => {
-    const matchesFilter = 
-      filter === 'ALL' ? true : 
-      filter === 'SPAM' ? item.prediction === 'SPAM' : 
-      item.prediction === 'HAM';
-
-    const matchesSearch = searchQuery.trim() === '' || 
-      item.message.toLowerCase().includes(searchQuery.toLowerCase());
-
+  const filteredResults = results.filter((item) => {
+    const matchesFilter = filter === 'ALL' || item.prediction === filter;
+    const matchesSearch = !searchQuery.trim() || item.message.toLowerCase().includes(searchQuery.toLowerCase());
     return matchesFilter && matchesSearch;
   });
 
-  const spamCount = results.filter(r => r.prediction === 'SPAM').length;
-  const hamCount = results.filter(r => r.prediction === 'HAM').length;
-  const threatRate = results.length > 0 ? Math.round((spamCount / results.length) * 100) : 0;
+  const spamCount = results.filter((r) => r.prediction === 'SPAM').length;
+  const hamCount = results.length - spamCount;
+  const spamRate = results.length ? Math.round((spamCount / results.length) * 100) : 0;
 
   return (
-    <div className="batch-container">
+    <div className="page-section">
       <div className="section-header-row">
         <div>
-          <div className="section-eyebrow">
-            <IconZap size={14} className="eyebrow-icon" />
-            <span>ENTERPRISE BULK PROCESSING</span>
-          </div>
-          <h2>Multi-SMS Neural Batch Scanner</h2>
-          <p>
-            Screen high-volume text messages simultaneously. Evaluate threat levels, 
-            detect campaigns, and export structured compliance audit logs.
-          </p>
+          <h2>Batch Scanner</h2>
+          <p>Scan multiple SMS messages at once (one per line) and export results as CSV.</p>
         </div>
 
-        <div className="batch-actions">
-          <button className="secondary-btn" onClick={loadSampleBatch}>
-            <IconSparkles size={14} />
-            <span>Load Sample Suite</span>
+        <div className="action-group">
+          <button
+            className="secondary-btn"
+            onClick={() => {
+              setRawText(SAMPLE_BATCH.join('\n'));
+              setResults([]);
+              setError('');
+            }}
+          >
+            Load Samples
           </button>
           {rawText && (
-            <button className="secondary-btn" onClick={clearAll}>
-              <IconTrash size={14} />
-              <span>Clear</span>
+            <button
+              className="secondary-btn"
+              onClick={() => {
+                setRawText('');
+                setResults([]);
+                setError('');
+              }}
+            >
+              <IconTrash size={14} /> Clear
             </button>
           )}
         </div>
       </div>
 
-      {/* Input Box */}
-      <div className="batch-input-card">
-        <label htmlFor="batch-textarea">Enter or paste SMS messages (separated by line breaks):</label>
+      <div className="card">
+        <label htmlFor="batch-textarea" className="field-label">
+          SMS messages (one per line):
+        </label>
         <textarea
           id="batch-textarea"
           className="batch-textarea"
@@ -194,23 +157,21 @@ export default function BatchScanner({ onScanComplete }) {
         />
 
         <div className="batch-submit-row">
-          <span className="batch-line-count">
-            {rawText.split('\n').filter(l => l.trim().length > 0).length} message(s) queued
-          </span>
+          <span className="muted-text">{lines.length} message(s) queued</span>
           <button
-            className="analyze-button"
+            className="analyze-button batch-run-btn"
             onClick={runBatchScan}
-            disabled={loading || !rawText.trim()}
+            disabled={loading || lines.length === 0}
           >
             {loading ? (
               <>
                 <span className="spinner" />
-                <span>Processing Neural Batch...</span>
+                <span>Scanning...</span>
               </>
             ) : (
               <>
                 <IconZap size={16} />
-                <span>Run Batch Classification</span>
+                <span>Run Batch Scan</span>
               </>
             )}
           </button>
@@ -224,49 +185,37 @@ export default function BatchScanner({ onScanComplete }) {
         )}
       </div>
 
-      {/* Results View */}
       {results.length > 0 && (
-        <div className="batch-results-wrap">
-          {/* Summary Metric Cards */}
-          <div className="batch-stats-grid">
+        <>
+          <div className="stats-grid">
             <div className="kpi-card">
-              <span className="kpi-label">Total Messages</span>
+              <span className="kpi-label">Total</span>
               <span className="kpi-value font-mono">{results.length}</span>
             </div>
-            <div className="kpi-card kpi-spam">
-              <span className="kpi-label">Spam Threats Detected</span>
+            <div className="kpi-card">
+              <span className="kpi-label">Spam</span>
               <span className="kpi-value font-mono spam-text">{spamCount}</span>
             </div>
-            <div className="kpi-card kpi-ham">
-              <span className="kpi-label">Legitimate Ham</span>
+            <div className="kpi-card">
+              <span className="kpi-label">Ham</span>
               <span className="kpi-value font-mono ham-text">{hamCount}</span>
             </div>
             <div className="kpi-card">
-              <span className="kpi-label">Threat Incident Rate</span>
-              <span className="kpi-value font-mono">{threatRate}%</span>
+              <span className="kpi-label">Spam Rate</span>
+              <span className="kpi-value font-mono">{spamRate}%</span>
             </div>
           </div>
 
-          {/* Table Controls */}
           <div className="table-controls-bar">
             <div className="filter-button-group">
-              <button 
-                className={`filter-btn ${filter === 'ALL' ? 'active' : ''}`}
-                onClick={() => setFilter('ALL')}
-              >
+              <button className={`filter-btn ${filter === 'ALL' ? 'active' : ''}`} onClick={() => setFilter('ALL')}>
                 All ({results.length})
               </button>
-              <button 
-                className={`filter-btn filter-spam ${filter === 'SPAM' ? 'active' : ''}`}
-                onClick={() => setFilter('SPAM')}
-              >
-                Spam Threats ({spamCount})
+              <button className={`filter-btn filter-spam ${filter === 'SPAM' ? 'active' : ''}`} onClick={() => setFilter('SPAM')}>
+                Spam ({spamCount})
               </button>
-              <button 
-                className={`filter-btn filter-ham ${filter === 'HAM' ? 'active' : ''}`}
-                onClick={() => setFilter('HAM')}
-              >
-                Safe Ham ({hamCount})
+              <button className={`filter-btn filter-ham ${filter === 'HAM' ? 'active' : ''}`} onClick={() => setFilter('HAM')}>
+                Ham ({hamCount})
               </button>
             </div>
 
@@ -275,56 +224,51 @@ export default function BatchScanner({ onScanComplete }) {
                 <IconSearch size={15} className="search-icon" />
                 <input
                   type="text"
-                  placeholder="Filter messages..."
+                  placeholder="Search messages..."
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                 />
               </div>
-
-              <button className="export-btn" onClick={exportCSV}>
-                <IconDownload size={14} />
-                <span>Export CSV</span>
+              <button className="secondary-btn" onClick={exportCSV}>
+                <IconDownload size={14} /> Export CSV
               </button>
             </div>
           </div>
 
-          {/* Results Table */}
-          <div className="table-responsive-container">
-            <table className="batch-table">
+          <div className="table-wrap">
+            <table>
               <thead>
                 <tr>
-                  <th style={{ width: '60px' }}>#</th>
-                  <th>SMS Content</th>
-                  <th style={{ width: '130px' }}>Classification</th>
-                  <th style={{ width: '130px' }}>Confidence</th>
-                  <th style={{ width: '180px' }}>Probability Split</th>
+                  <th style={{ width: '50px' }}>#</th>
+                  <th>Message</th>
+                  <th style={{ width: '120px' }}>Result</th>
+                  <th style={{ width: '110px' }}>Confidence</th>
+                  <th style={{ width: '170px' }}>Split</th>
                 </tr>
               </thead>
               <tbody>
                 {filteredResults.map((item, idx) => {
                   const isSpam = item.prediction === 'SPAM';
                   return (
-                    <tr key={idx} className={isSpam ? 'row-spam' : 'row-ham'}>
-                      <td className="font-mono text-muted">{idx + 1}</td>
+                    <tr key={idx}>
+                      <td className="font-mono muted-text">{idx + 1}</td>
                       <td className="message-cell">{item.message}</td>
                       <td>
                         <span className={`status-badge ${isSpam ? 'badge-spam' : 'badge-ham'}`}>
                           {isSpam ? <IconShieldAlert size={12} /> : <IconShieldCheck size={12} />}
-                          <span>{item.prediction}</span>
+                          {item.prediction}
                         </span>
                       </td>
-                      <td className="font-mono font-medium">
-                        {item.confidence}%
-                      </td>
+                      <td className="font-mono">{item.confidence}%</td>
                       <td>
                         <div className="mini-prob-bar">
-                          <div 
-                            className={`mini-bar-fill ${isSpam ? 'fill-spam' : 'fill-ham'}`}
+                          <div
+                            className={`prob-fill ${isSpam ? 'fill-spam' : 'fill-ham'}`}
                             style={{ width: `${isSpam ? item.spam_probability : item.ham_probability}%` }}
                           />
                         </div>
                         <span className="mini-prob-subtext">
-                          Spam: {item.spam_probability}% | Ham: {item.ham_probability}%
+                          S: {item.spam_probability}% | H: {item.ham_probability}%
                         </span>
                       </td>
                     </tr>
@@ -333,7 +277,7 @@ export default function BatchScanner({ onScanComplete }) {
               </tbody>
             </table>
           </div>
-        </div>
+        </>
       )}
     </div>
   );

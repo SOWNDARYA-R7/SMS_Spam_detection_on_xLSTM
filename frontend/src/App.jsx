@@ -1,83 +1,63 @@
-import React, { useState, useEffect } from 'react';
+import { useState, useEffect } from 'react';
 import Header from './components/Header';
 import LiveInspector from './components/LiveInspector';
 import BatchScanner from './components/BatchScanner';
-import BenchmarksView from './components/BenchmarksView';
-import ArchitectureExplorer from './components/ArchitectureExplorer';
 import AuditHistory from './components/AuditHistory';
 import './App.css';
 
+const API_URL = (import.meta.env.VITE_API_URL || 'http://127.0.0.1:8000').replace(/\/+$/, '');
+const STORAGE_THEME = 'xlstm_theme';
+const STORAGE_HISTORY = 'xlstm_audit_history';
+
 export default function App() {
-  const API_URL = (
-  import.meta.env.VITE_API_URL || 'http://127.0.0.1:8000'
-).replace(/\/+$/, '');
   const [activeTab, setActiveTab] = useState('inspector');
-  const [theme, setTheme] = useState(() => {
-    return localStorage.getItem('xlstm_theme') || 'dark';
-  });
-  const [apiStatus, setApiStatus] = useState('checking');
+  const [selectedScan, setSelectedScan] = useState({ id: 0, message: '' });
   const [latency, setLatency] = useState(null);
+  const [theme, setTheme] = useState(() => localStorage.getItem(STORAGE_THEME) || 'dark');
   const [history, setHistory] = useState(() => {
     try {
-      const saved = localStorage.getItem('xlstm_audit_history');
-      return saved ? JSON.parse(saved) : [];
+      return JSON.parse(localStorage.getItem(STORAGE_HISTORY)) || [];
     } catch {
       return [];
     }
   });
 
-  // Apply theme attribute to document
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
-    localStorage.setItem('xlstm_theme', theme);
+    localStorage.setItem(STORAGE_THEME, theme);
   }, [theme]);
 
-  // Ping backend health check
   useEffect(() => {
-    let isMounted = true;
-    const checkHealth = async () => {
+    let active = true;
+    const ping = async () => {
       const start = performance.now();
       try {
         const res = await fetch(`${API_URL}/api/health`);
-        if (res.ok) {
-          const elapsed = Math.round(performance.now() - start);
-          if (isMounted) {
-            setApiStatus('connected');
-            setLatency(elapsed);
-          }
-        } else {
-          // Check fallback /
-          const fallbackRes = await fetch(`${API_URL}`);
-          if (fallbackRes.ok && isMounted) {
-            setApiStatus('connected');
-            setLatency(Math.round(performance.now() - start));
-          } else if (isMounted) {
-            setApiStatus('disconnected');
-          }
+        if (res.ok && active) {
+          setLatency(Math.round(performance.now() - start));
+        } else if (active) {
+          setLatency(null);
         }
       } catch {
-        if (isMounted) {
-          setApiStatus('disconnected');
-        }
+        if (active) setLatency(null);
       }
     };
 
-    checkHealth();
-    const interval = setInterval(checkHealth, 15000);
+    ping();
+    const id = setInterval(ping, 15000);
     return () => {
-      isMounted = false;
-      clearInterval(interval);
+      active = false;
+      clearInterval(id);
     };
-  }, [API_URL]);
+  }, []);
 
-  // Save audit history to local storage
-  const handleScanComplete = (scanRecord) => {
+  const handleScanComplete = (record) => {
     setHistory((prev) => {
-      const updated = [scanRecord, ...prev.slice(0, 99)];
+      const updated = [record, ...prev].slice(0, 100);
       try {
-        localStorage.setItem('xlstm_audit_history', JSON.stringify(updated));
-      } catch (err) {
-        console.error('Failed to save history to storage:', err);
+        localStorage.setItem(STORAGE_HISTORY, JSON.stringify(updated));
+      } catch {
+        // Ignore storage quota errors
       }
       return updated;
     });
@@ -85,7 +65,12 @@ export default function App() {
 
   const handleClearHistory = () => {
     setHistory([]);
-    localStorage.removeItem('xlstm_audit_history');
+    localStorage.removeItem(STORAGE_HISTORY);
+  };
+
+  const handleSelectScan = (message) => {
+    setSelectedScan((prev) => ({ id: prev.id + 1, message }));
+    setActiveTab('inspector');
   };
 
   return (
@@ -95,51 +80,35 @@ export default function App() {
         setActiveTab={setActiveTab}
         theme={theme}
         setTheme={setTheme}
-        apiStatus={apiStatus}
         latency={latency}
         historyCount={history.length}
       />
 
       <main className="dashboard-main-content">
         {activeTab === 'inspector' && (
-          <LiveInspector onScanComplete={handleScanComplete} />
+          <LiveInspector
+            key={selectedScan.id}
+            apiUrl={API_URL}
+            initialMessage={selectedScan.message}
+            onScanComplete={handleScanComplete}
+          />
         )}
-
         {activeTab === 'batch' && (
-          <BatchScanner onScanComplete={handleScanComplete} />
+          <BatchScanner apiUrl={API_URL} onScanComplete={handleScanComplete} />
         )}
-
-        {activeTab === 'benchmarks' && (
-          <BenchmarksView />
-        )}
-
-        {activeTab === 'architecture' && (
-          <ArchitectureExplorer />
-        )}
-
         {activeTab === 'history' && (
-          <AuditHistory 
-            history={history} 
+          <AuditHistory
+            history={history}
             onClearHistory={handleClearHistory}
-            onSelectScan={() => setActiveTab('inspector')}
+            onSelectScan={handleSelectScan}
           />
         )}
       </main>
 
       <footer className="dashboard-footer">
         <div className="footer-content">
-          <div className="footer-left">
-            <span className="footer-brand">xLSTM Sentinel AI</span>
-            <span className="footer-sep">•</span>
-            <span>Extended Long Short-Term Memory Neural Threat Defense</span>
-          </div>
-          <div className="footer-right">
-            <span>PyTorch 2.x</span>
-            <span className="footer-sep">•</span>
-            <span>FastAPI Backend</span>
-            <span className="footer-sep">•</span>
-            <span>React 19 Enterprise UI</span>
-          </div>
+          <span>xLSTM Sentinel — SMS Spam Detection</span>
+          <span>PyTorch • FastAPI • React</span>
         </div>
       </footer>
     </div>

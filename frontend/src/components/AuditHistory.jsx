@@ -1,10 +1,10 @@
-import React, { useState } from 'react';
-import { 
-  IconHistory, 
-  IconShieldAlert, 
-  IconShieldCheck, 
-  IconTrash, 
-  IconDownload, 
+import { useState } from 'react';
+import {
+  IconHistory,
+  IconShieldAlert,
+  IconShieldCheck,
+  IconTrash,
+  IconDownload,
   IconSearch,
   IconArrowRight
 } from './Icons';
@@ -13,118 +13,79 @@ export default function AuditHistory({ history = [], onClearHistory, onSelectSca
   const [filter, setFilter] = useState('ALL');
   const [search, setSearch] = useState('');
 
-  const filteredHistory = history.filter(item => {
-    const matchesFilter = 
-      filter === 'ALL' ? true :
-      filter === 'SPAM' ? item.prediction === 'SPAM' :
-      item.prediction === 'HAM';
-
-    const matchesSearch = search.trim() === '' ||
-      item.message.toLowerCase().includes(search.toLowerCase());
-
+  const filtered = history.filter((item) => {
+    const matchesFilter = filter === 'ALL' || item.prediction === filter;
+    const matchesSearch = !search.trim() || item.message.toLowerCase().includes(search.toLowerCase());
     return matchesFilter && matchesSearch;
   });
 
-  const spamCount = history.filter(h => h.prediction === 'SPAM').length;
-  const hamCount = history.filter(h => h.prediction === 'HAM').length;
+  const spamCount = history.filter((h) => h.prediction === 'SPAM').length;
+  const hamCount = history.length - spamCount;
 
   const exportCSV = () => {
-    if (history.length === 0) return;
-    const headers = ['Timestamp', 'Verdict', 'Confidence (%)', 'Spam Prob (%)', 'Ham Prob (%)', 'Latency (ms)', 'Message'];
-    const rows = history.map(h => [
-      h.timestamp,
-      h.prediction,
-      h.confidence,
-      h.spamProbability || 0,
-      h.hamProbability || 0,
-      h.latency || 0,
-      `"${h.message.replace(/"/g, '""')}"`
+    if (!history.length) return;
+    const escapeCsv = (val) => `"${String(val ?? '').replace(/\r?\n/g, ' ').replace(/"/g, '""')}"`;
+    const headers = ['Timestamp', 'Prediction', 'Confidence (%)', 'Spam (%)', 'Ham (%)', 'Message'];
+    const rows = history.map((h) => [
+      escapeCsv(h.timestamp),
+      escapeCsv(h.prediction),
+      h.confidence ?? 0,
+      h.spamProbability ?? h.spam_probability ?? 0,
+      h.hamProbability ?? h.ham_probability ?? 0,
+      escapeCsv(h.message)
     ]);
-
-    const csvContent = 'data:text/csv;charset=utf-8,' + [headers.join(','), ...rows.map(e => e.join(','))].join('\n');
-    const encodedUri = encodeURI(csvContent);
+    const csv = [headers.join(','), ...rows.map((r) => r.join(','))].join('\r\n');
+    const blob = new Blob([`\uFEFF${csv}`], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
-    link.setAttribute('href', encodedUri);
-    link.setAttribute('download', `xlstm_audit_log_${Date.now()}.csv`);
+    link.href = url;
+    link.download = `xlstm_history_${Date.now()}.csv`;
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
+    URL.revokeObjectURL(url);
   };
 
   return (
-    <div className="history-container">
+    <div className="page-section">
       <div className="section-header-row">
         <div>
-          <div className="section-eyebrow">
-            <IconHistory size={14} className="eyebrow-icon" />
-            <span>SESSION AUDIT TRAIL</span>
-          </div>
-          <h2>Diagnostic Scan History</h2>
-          <p>
-            Continuous audit log of SMS sequences inspected during this operational session.
-          </p>
+          <h2>Scan History</h2>
+          <p>Messages checked during this browser session.</p>
         </div>
 
         {history.length > 0 && (
-          <div className="history-top-actions">
+          <div className="action-group">
             <button className="secondary-btn" onClick={exportCSV}>
-              <IconDownload size={14} />
-              <span>Export CSV</span>
+              <IconDownload size={14} /> Export CSV
             </button>
             <button className="secondary-btn text-danger" onClick={onClearHistory}>
-              <IconTrash size={14} />
-              <span>Clear History</span>
+              <IconTrash size={14} /> Clear
             </button>
           </div>
         )}
       </div>
 
       {history.length === 0 ? (
-        <div className="history-empty-card">
-          <IconHistory size={48} className="empty-icon" />
-          <h3>No Scans Recorded Yet</h3>
-          <p>
-            Diagnose SMS messages using the Live Inspector or Batch Scanner to populate this audit trail.
-          </p>
+        <div className="card empty-state">
+          <div className="placeholder-icon-wrap">
+            <IconHistory size={38} />
+          </div>
+          <h4>No scans yet</h4>
+          <p>Check messages in Live Inspector or Batch Scanner to see them here.</p>
         </div>
       ) : (
-        <div className="history-content-wrap">
-          {/* Summary Pills */}
-          <div className="history-stats-bar">
-            <div className="history-stat-chip">
-              <span>Total Scans:</span>
-              <strong className="font-mono">{history.length}</strong>
-            </div>
-            <div className="history-stat-chip chip-spam">
-              <span>Threats Flagged:</span>
-              <strong className="font-mono spam-text">{spamCount}</strong>
-            </div>
-            <div className="history-stat-chip chip-ham">
-              <span>Verified Clean:</span>
-              <strong className="font-mono ham-text">{hamCount}</strong>
-            </div>
-          </div>
-
-          {/* Filter and Search Bar */}
+        <>
           <div className="table-controls-bar">
             <div className="filter-button-group">
-              <button 
-                className={`filter-btn ${filter === 'ALL' ? 'active' : ''}`}
-                onClick={() => setFilter('ALL')}
-              >
+              <button className={`filter-btn ${filter === 'ALL' ? 'active' : ''}`} onClick={() => setFilter('ALL')}>
                 All ({history.length})
               </button>
-              <button 
-                className={`filter-btn filter-spam ${filter === 'SPAM' ? 'active' : ''}`}
-                onClick={() => setFilter('SPAM')}
-              >
-                Spam Threats ({spamCount})
+              <button className={`filter-btn filter-spam ${filter === 'SPAM' ? 'active' : ''}`} onClick={() => setFilter('SPAM')}>
+                Spam ({spamCount})
               </button>
-              <button 
-                className={`filter-btn filter-ham ${filter === 'HAM' ? 'active' : ''}`}
-                onClick={() => setFilter('HAM')}
-              >
-                Safe Ham ({hamCount})
+              <button className={`filter-btn filter-ham ${filter === 'HAM' ? 'active' : ''}`} onClick={() => setFilter('HAM')}>
+                Ham ({hamCount})
               </button>
             </div>
 
@@ -132,53 +93,42 @@ export default function AuditHistory({ history = [], onClearHistory, onSelectSca
               <IconSearch size={15} className="search-icon" />
               <input
                 type="text"
-                placeholder="Search audit entries..."
+                placeholder="Search history..."
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
               />
             </div>
           </div>
 
-          {/* History List */}
-          <div className="history-list-card">
-            {filteredHistory.map((item) => {
+          <div className="history-list">
+            {filtered.map((item) => {
               const isSpam = item.prediction === 'SPAM';
               return (
-                <div key={item.id} className={`history-row ${isSpam ? 'row-spam' : 'row-ham'}`}>
+                <div key={item.id} className="history-row">
                   <div className="history-left">
                     <span className={`status-badge ${isSpam ? 'badge-spam' : 'badge-ham'}`}>
                       {isSpam ? <IconShieldAlert size={12} /> : <IconShieldCheck size={12} />}
-                      <span>{item.prediction}</span>
+                      {item.prediction}
                     </span>
-                    <span className="history-timestamp font-mono">{item.timestamp}</span>
+                    <span className="muted-text font-mono">{item.timestamp}</span>
                   </div>
 
-                  <div className="history-center">
-                    <p className="history-message-text">{item.message}</p>
-                  </div>
+                  <p className="history-message">{item.message}</p>
 
                   <div className="history-right">
-                    <div className="history-metric-box">
-                      <span className="history-metric-val font-mono">{item.confidence}%</span>
-                      <span className="history-metric-label">Confidence</span>
-                    </div>
-
-                    {onSelectScan && (
-                      <button 
-                        className="history-reinspect-btn"
-                        onClick={() => onSelectScan(item.message)}
-                        title="Re-inspect in Live Inspector"
-                      >
-                        <span>Inspect</span>
-                        <IconArrowRight size={13} />
-                      </button>
-                    )}
+                    <strong className="font-mono">{item.confidence}%</strong>
+                    <button
+                      className="secondary-btn small-btn"
+                      onClick={() => onSelectScan?.(item.message)}
+                    >
+                      Inspect <IconArrowRight size={13} />
+                    </button>
                   </div>
                 </div>
               );
             })}
           </div>
-        </div>
+        </>
       )}
     </div>
   );

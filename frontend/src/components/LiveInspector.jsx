@@ -1,167 +1,108 @@
-import React, { useState, useMemo } from 'react';
-import { 
-  IconShield, 
-  IconShieldAlert, 
-  IconShieldCheck, 
-  IconSparkles, 
-  IconCopy, 
-  IconCheck, 
-  IconTrash, 
-  IconArrowRight, 
+import { useState, useMemo } from 'react';
+import {
+  IconShield,
+  IconShieldAlert,
+  IconShieldCheck,
+  IconCopy,
+  IconCheck,
+  IconTrash,
+  IconArrowRight,
   IconAlertCircle,
-  IconZap,
-  IconActivity
+  IconZap
 } from './Icons';
 
 const PRESETS = [
-  {
-    category: 'Spam / Phishing',
-    label: 'Bank Fraud Alert',
-    badge: 'Spam',
-    text: 'URGENT: Your Chase bank account has been flagged for suspicious activity. Verify identity immediately at http://chase-security-verify.cc to prevent permanent suspension.'
-  },
-  {
-    category: 'Spam / Phishing',
-    label: 'Package On Hold',
-    badge: 'Spam',
-    text: 'USPS Notice: Your parcel package #US88219 could not be delivered due to missing house number. Please update info at bit.ly/usps-track-now within 12 hours.'
-  },
-  {
-    category: 'Spam / Phishing',
-    label: 'Lottery Prize Claim',
-    badge: 'Spam',
-    text: 'Congratulations! You have been selected as our lucky cash winner of $1,000,000! Text CLAIM to 88484 now to receive your transfer wire.'
-  },
-  {
-    category: 'Legitimate / Ham',
-    label: 'Friend Casual Chat',
-    badge: 'Ham',
-    text: 'Hey Sarah! Are we still meeting tomorrow for coffee at 10 AM at the cafe downtown? Let me know if that time works for you.'
-  },
-  {
-    category: 'Legitimate / Ham',
-    label: '2FA Security Code',
-    badge: 'Ham',
-    text: 'Your verification code for Google Account is 749210. Valid for 10 minutes. Do not share this code with anyone.'
-  },
-  {
-    category: 'Legitimate / Ham',
-    label: 'Doctor Appointment',
-    badge: 'Ham',
-    text: 'Reminder: Your dental appointment with Dr. Watson is scheduled for Thursday, Dec 4th at 2:30 PM. Reply 1 to confirm or 2 to reschedule.'
-  }
+  { label: 'Bank Fraud', badge: 'Spam', text: 'URGENT: Your Chase bank account has been flagged for suspicious activity. Verify identity immediately at http://chase-security-verify.cc to prevent permanent suspension.' },
+  { label: 'Package Scam', badge: 'Spam', text: 'USPS Notice: Your parcel package #US88219 could not be delivered due to missing house number. Please update info at bit.ly/usps-track-now within 12 hours.' },
+  { label: 'Prize Claim', badge: 'Spam', text: 'Congratulations! You have been selected as our lucky cash winner of $1,000,000! Text CLAIM to 88484 now to receive your transfer wire.' },
+  { label: 'Casual Chat', badge: 'Ham', text: 'Hey Sarah! Are we still meeting tomorrow for coffee at 10 AM at the cafe downtown? Let me know if that time works for you.' }
 ];
 
-const SUSPICIOUS_KEYWORDS = [
+const SPAM_KEYWORDS = [
   'urgent', 'congratulations', 'winner', 'free', 'prize', 'claim', 'cash',
   'suspended', 'verify', 'account', 'password', 'wire', 'transfer', 'call now',
   'click here', 'limited time', 'selected', 'won', 'lottery', 'crypto', 'bonus'
 ];
 
-export default function LiveInspector({ onScanComplete }) {
-  const [message, setMessage] = useState('');
+async function requestPrediction(apiUrl, message) {
+  const start = performance.now();
+  const response = await fetch(`${apiUrl}/predict`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ message })
+  });
+  const data = await response.json();
+  const latency = Math.round(performance.now() - start);
+  if (!response.ok) {
+    throw new Error(data.detail || 'Prediction failed');
+  }
+  return {
+    data,
+    latency,
+    record: {
+      id: Date.now(),
+      timestamp: new Date().toLocaleTimeString(),
+      message,
+      prediction: data.prediction,
+      confidence: data.confidence,
+      spamProbability: data.spam_probability,
+      hamProbability: data.ham_probability,
+      latency
+    }
+  };
+}
+
+export default function LiveInspector({ apiUrl, initialMessage = '', onScanComplete }) {
+  const [message, setMessage] = useState(initialMessage);
   const [loading, setLoading] = useState(false);
   const [result, setResult] = useState(null);
   const [error, setError] = useState('');
   const [copied, setCopied] = useState(false);
   const [scanLatency, setScanLatency] = useState(null);
 
-  // Live Heuristic Evaluation
-  const heuristics = useMemo(() => {
+  const signals = useMemo(() => {
     if (!message.trim()) return null;
-
     const lower = message.toLowerCase();
-    const matchedKeywords = SUSPICIOUS_KEYWORDS.filter(kw => lower.includes(kw));
-    const urlPattern = /(https?:\/\/[^\s]+|www\.[^\s]+|[a-zA-Z0-9-]+\.(cc|xyz|tk|top|info|ru|live)[^\s]*)/gi;
-    const urls = message.match(urlPattern) || [];
-    const phonePattern = /(\+?\d{1,3}[-.\s]?)?\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4}|\b\d{5,6}\b/g;
-    const phoneMatches = message.match(phonePattern) || [];
-
-    // Caps ratio
     const letters = message.replace(/[^a-zA-Z]/g, '');
     const caps = message.replace(/[^A-Z]/g, '');
-    const capsRatio = letters.length > 0 ? Math.round((caps.length / letters.length) * 100) : 0;
 
     return {
-      keywords: matchedKeywords,
-      urls,
-      phoneMatches,
-      capsRatio,
+      keywords: SPAM_KEYWORDS.filter((kw) => lower.includes(kw)),
+      urls: message.match(/(https?:\/\/[^\s]+|www\.[^\s]+|[a-zA-Z0-9-]+\.(cc|xyz|tk|top|info|ru|live)[^\s]*)/gi) || [],
+      phones: message.match(/(\+?\d{1,3}[-.\s]?)?\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4}|\b\d{5,6}\b/g) || [],
+      capsRatio: letters.length ? Math.round((caps.length / letters.length) * 100) : 0,
       charCount: message.length,
       wordCount: message.trim().split(/\s+/).filter(Boolean).length
     };
   }, [message]);
 
-  const runPrediction = async (textToScan = message) => {
-    const target = textToScan.trim();
+  const handlePredict = async (text = message) => {
+    const target = text.trim();
     if (!target) {
-      setError('Please provide an SMS message to evaluate.');
+      setError('Please enter an SMS message.');
       return;
     }
 
     setLoading(true);
     setError('');
-    const startTime = performance.now();
 
     try {
-      const API_URL = import.meta.env.VITE_API_URL;
-      const response = await fetch(`${API_URL}/predict`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ message: target })
-      });
-
-      const data = await response.json();
-      const elapsed = Math.round(performance.now() - startTime);
-      setScanLatency(elapsed);
-
-      if (!response.ok) {
-        throw new Error(data.detail || 'Prediction failed');
-      }
-
+      const { data, latency, record } = await requestPrediction(apiUrl, target);
+      setScanLatency(latency);
       setResult(data);
-
-      if (onScanComplete) {
-        onScanComplete({
-          id: Date.now(),
-          timestamp: new Date().toLocaleTimeString(),
-          message: target,
-          prediction: data.prediction,
-          confidence: data.confidence,
-          spamProbability: data.spam_probability,
-          hamProbability: data.ham_probability,
-          latency: elapsed
-        });
-      }
+      onScanComplete?.(record);
     } catch (err) {
-      setError(err.message || 'Cannot reach API. Ensure FastAPI server is running on port 8000.');
+      setError(err.message || 'Cannot reach API. Ensure the backend server is running.');
     } finally {
       setLoading(false);
     }
   };
 
-  const handleKeyDown = (e) => {
-    if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
-      e.preventDefault();
-      runPrediction();
-    }
-  };
-
-  const loadPreset = (preset) => {
-    setMessage(preset.text);
-    setResult(null);
-    setError('');
-    runPrediction(preset.text);
-  };
-
-  const handleCopyReport = () => {
+  const handleCopy = () => {
     if (!result) return;
-    const report = `xLSTM Sentinel Diagnosis Report:
-Prediction: ${result.prediction} (${result.confidence}% confidence)
-Spam Probability: ${result.spam_probability}%
-Ham Probability: ${result.ham_probability}%
-Message: "${message}"`;
-    navigator.clipboard.writeText(report);
+    navigator.clipboard.writeText(
+      `Prediction: ${result.prediction} (${result.confidence}%)\nSpam: ${result.spam_probability}% | Ham: ${result.ham_probability}%\nMessage: "${message}"`
+    );
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
   };
@@ -173,51 +114,44 @@ Message: "${message}"`;
     setScanLatency(null);
   };
 
-  return (
-    <div className="inspector-container">
-      {/* Top Banner / Hero */}
-      <div className="inspector-hero">
-        <div className="hero-text-block">
-          <div className="section-eyebrow">
-            <IconSparkles size={14} className="eyebrow-icon" />
-            <span>DEEP SEQUENCE CLASSIFICATION</span>
-          </div>
-          <h2>Live SMS Neural Threat Inspector</h2>
-          <p>
-            Evaluate incoming text messages through our trained 4-block xLSTM model 
-            with matrix memory (mLSTM) and scalar memory (sLSTM) sequence reasoning.
-          </p>
-        </div>
+  const isSpam = result?.prediction === 'SPAM';
 
-        {/* Quick attack sample chips */}
-        <div className="preset-strip">
-          <span className="preset-label">Test Case Library:</span>
-          <div className="preset-buttons">
-            {PRESETS.map((p, idx) => (
-              <button
-                key={idx}
-                type="button"
-                className={`preset-chip ${p.badge === 'Spam' ? 'chip-spam' : 'chip-ham'}`}
-                onClick={() => loadPreset(p)}
-                title={p.text}
-              >
-                <span className="preset-dot" />
-                <span className="preset-name">{p.label}</span>
-              </button>
-            ))}
-          </div>
+  return (
+    <div className="page-section">
+      <div className="section-header-row">
+        <div>
+          <h2>SMS Spam Inspector</h2>
+          <p>Paste a message or pick a sample below to classify it as Spam or Ham.</p>
         </div>
       </div>
 
-      {/* Main Two-Column Layout */}
+      <div className="preset-strip">
+        <span className="preset-label">Samples:</span>
+        <div className="preset-buttons">
+          {PRESETS.map((p) => (
+            <button
+              key={p.label}
+              type="button"
+              className={`preset-chip ${p.badge === 'Spam' ? 'chip-spam' : 'chip-ham'}`}
+              onClick={() => {
+                setMessage(p.text);
+                setResult(null);
+                setError('');
+                handlePredict(p.text);
+              }}
+              title={p.text}
+            >
+              <span className="preset-dot" />
+              <span>{p.label}</span>
+            </button>
+          ))}
+        </div>
+      </div>
+
       <div className="inspector-grid">
-        {/* Left Column: Input & Heuristics */}
-        <div className="inspector-card input-card">
+        <div className="card">
           <div className="card-header">
-            <div className="header-title-wrap">
-              <span className="step-number">01</span>
-              <h3>Message Input & Heuristic Pre-scan</h3>
-            </div>
+            <h3>Message Input</h3>
             {message && (
               <button className="text-action-btn" onClick={handleClear}>
                 <IconTrash size={14} /> Clear
@@ -228,260 +162,184 @@ Message: "${message}"`;
           <div className="textarea-wrapper">
             <textarea
               className="message-textarea"
-              placeholder="Paste or type SMS message sequence here... (e.g. 'URGENT: Your account has been compromised. Verify at http://...')"
+              placeholder="Paste or type an SMS message here..."
               value={message}
               onChange={(e) => {
                 setMessage(e.target.value);
                 if (result) setResult(null);
                 if (error) setError('');
               }}
-              onKeyDown={handleKeyDown}
+              onKeyDown={(e) => {
+                if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+                  e.preventDefault();
+                  handlePredict();
+                }
+              }}
               rows={6}
             />
-
             <div className="textarea-footer">
               <div className="character-stats">
-                <span>{heuristics?.charCount || 0} characters</span>
+                <span>{signals?.charCount || 0} chars</span>
                 <span className="separator">•</span>
-                <span>{heuristics?.wordCount || 0} words</span>
-                {heuristics && heuristics.capsRatio > 25 && (
+                <span>{signals?.wordCount || 0} words</span>
+                {signals?.capsRatio > 25 && (
                   <>
                     <span className="separator">•</span>
-                    <span className="warn-badge">{heuristics.capsRatio}% CAPS</span>
+                    <span className="warn-badge">{signals.capsRatio}% CAPS</span>
                   </>
                 )}
               </div>
-              <span className="hotkey-hint">Press <kbd>Ctrl</kbd> + <kbd>Enter</kbd> to analyze</span>
+              <span className="hotkey-hint"><kbd>Ctrl</kbd> + <kbd>Enter</kbd> to scan</span>
             </div>
           </div>
 
-          {/* Live Heuristics Indicators */}
-          {heuristics && message.trim() && (
+          {signals && (
             <div className="heuristic-bar">
               <div className="heuristic-title">
-                <IconZap size={14} /> Heuristic Signals:
+                <IconZap size={13} /> Quick Signals
               </div>
               <div className="heuristic-tags">
-                {heuristics.keywords.length > 0 ? (
-                  <span className="h-tag h-tag-warn" title={`Keywords: ${heuristics.keywords.join(', ')}`}>
-                    🚨 {heuristics.keywords.length} Spam keywords
+                {signals.keywords.length > 0 ? (
+                  <span className="h-tag h-tag-warn" title={signals.keywords.join(', ')}>
+                    {signals.keywords.length} spam keyword(s)
                   </span>
                 ) : (
-                  <span className="h-tag h-tag-safe">✓ Clean vocabulary</span>
+                  <span className="h-tag h-tag-safe">Clean wording</span>
                 )}
-
-                {heuristics.urls.length > 0 && (
-                  <span className="h-tag h-tag-danger" title={`URLs: ${heuristics.urls.join(', ')}`}>
-                    🔗 {heuristics.urls.length} Link(s) detected
+                {signals.urls.length > 0 && (
+                  <span className="h-tag h-tag-danger" title={signals.urls.join(', ')}>
+                    {signals.urls.length} link(s)
                   </span>
                 )}
-
-                {heuristics.phoneMatches.length > 0 && (
-                  <span className="h-tag h-tag-info">
-                    📞 Shortcode/Phone detected
-                  </span>
+                {signals.phones.length > 0 && (
+                  <span className="h-tag h-tag-info">Phone / shortcode</span>
                 )}
-
-                {heuristics.capsRatio > 40 && (
-                  <span className="h-tag h-tag-warn">
-                    ⚠️ Excessive Capitalization
-                  </span>
+                {signals.capsRatio > 40 && (
+                  <span className="h-tag h-tag-warn">High caps</span>
                 )}
               </div>
             </div>
           )}
 
-          <div className="action-row">
-            <button
-              className="analyze-button"
-              onClick={() => runPrediction()}
-              disabled={loading || !message.trim()}
-            >
-              {loading ? (
-                <>
-                  <span className="spinner" />
-                  <span>Inferring xLSTM Layers...</span>
-                </>
-              ) : (
-                <>
-                  <span>Run xLSTM Neural Scan</span>
-                  <IconArrowRight size={16} />
-                </>
-              )}
-            </button>
-          </div>
+          <button
+            className="analyze-button"
+            onClick={() => handlePredict()}
+            disabled={loading || !message.trim()}
+          >
+            {loading ? (
+              <>
+                <span className="spinner" />
+                <span>Analyzing...</span>
+              </>
+            ) : (
+              <>
+                <span>Analyze Message</span>
+                <IconArrowRight size={16} />
+              </>
+            )}
+          </button>
 
           {error && (
             <div className="error-banner">
               <IconAlertCircle size={18} />
               <div>
-                <strong>Inference Error</strong>
+                <strong>Error</strong>
                 <p>{error}</p>
               </div>
             </div>
           )}
         </div>
 
-        {/* Right Column: Threat Diagnosis Dossier */}
-        <div className="inspector-card result-card">
+        <div className="card">
           <div className="card-header">
-            <div className="header-title-wrap">
-              <span className="step-number">02</span>
-              <h3>Neural Threat Diagnosis Dossier</h3>
-            </div>
+            <h3>Result</h3>
             {result && (
-              <button 
-                className="text-action-btn"
-                onClick={handleCopyReport}
-                title="Copy diagnosis report"
-              >
+              <button className="text-action-btn" onClick={handleCopy}>
                 {copied ? <IconCheck size={14} /> : <IconCopy size={14} />}
-                {copied ? 'Copied' : 'Copy Report'}
+                {copied ? 'Copied' : 'Copy'}
               </button>
             )}
           </div>
 
           {loading ? (
-            <div className="result-loading-state">
+            <div className="empty-state">
               <div className="scanning-radar">
                 <div className="radar-circle circle-1" />
                 <div className="radar-circle circle-2" />
-                <div className="radar-sweep" />
-                <IconShield size={38} className="radar-icon" />
+                <IconShield size={36} className="radar-icon" />
               </div>
-              <h4>Propagating Sequence Through xLSTM</h4>
-              <p>Evaluating mLSTM Covariance States & Attention Weights...</p>
+              <h4>Analyzing message...</h4>
             </div>
           ) : result ? (
-            <div className="result-content-body">
-              {/* Verdict Header Badge */}
-              <div className={`verdict-banner ${result.prediction === 'SPAM' ? 'verdict-spam' : 'verdict-ham'}`}>
+            <div className="result-body">
+              <div className={`verdict-banner ${isSpam ? 'verdict-spam' : 'verdict-ham'}`}>
                 <div className="verdict-icon-box">
-                  {result.prediction === 'SPAM' ? (
-                    <IconShieldAlert size={36} />
-                  ) : (
-                    <IconShieldCheck size={36} />
-                  )}
+                  {isSpam ? <IconShieldAlert size={32} /> : <IconShieldCheck size={32} />}
                 </div>
                 <div className="verdict-text-group">
-                  <span className="verdict-kicker">VERDICT CLASSIFICATION</span>
                   <div className="verdict-title-row">
-                    <h2>{result.prediction === 'SPAM' ? 'MALICIOUS SPAM' : 'LEGITIMATE HAM'}</h2>
-                    <span className="confidence-pill">
-                      {result.confidence}% Confidence
-                    </span>
+                    <h2>{isSpam ? 'SPAM' : 'HAM (Safe)'}</h2>
+                    <span className="confidence-pill">{result.confidence}% confidence</span>
                   </div>
                   <p>
-                    {result.prediction === 'SPAM'
-                      ? 'High probability of unsolicited advertising, phishing, or social engineering fraud.'
-                      : 'High probability of standard personal, transactional, or notification text.'}
+                    {isSpam
+                      ? 'Likely unsolicited advertising, scam, or phishing.'
+                      : 'Likely a legitimate personal or service message.'}
                   </p>
                 </div>
               </div>
 
-              {/* Probability Dual-Comparison Bars */}
-              <div className="probability-breakdown-card">
-                <div className="prob-header">
-                  <span>Sequence Softmax Distribution</span>
-                  <span className="prob-total">Total: 100%</span>
+              <div className="prob-box">
+                <div className="prob-row">
+                  <div className="prob-label-row">
+                    <span className="spam-text">Spam Probability</span>
+                    <strong className="font-mono spam-text">{result.spam_probability}%</strong>
+                  </div>
+                  <div className="prob-track">
+                    <div className="prob-fill fill-spam" style={{ width: `${result.spam_probability}%` }} />
+                  </div>
                 </div>
 
-                <div className="prob-meter-group">
-                  {/* Spam Bar */}
-                  <div className="prob-row">
-                    <div className="prob-label-row">
-                      <span className="prob-name spam-text">Spam Threat Likelihood</span>
-                      <strong className="prob-val spam-text">{result.spam_probability}%</strong>
-                    </div>
-                    <div className="prob-track">
-                      <div 
-                        className="prob-fill fill-spam"
-                        style={{ width: `${result.spam_probability}%` }}
-                      />
-                    </div>
+                <div className="prob-row">
+                  <div className="prob-label-row">
+                    <span className="ham-text">Ham Probability</span>
+                    <strong className="font-mono ham-text">{result.ham_probability}%</strong>
                   </div>
-
-                  {/* Ham Bar */}
-                  <div className="prob-row">
-                    <div className="prob-label-row">
-                      <span className="prob-name ham-text">Legitimate Ham Likelihood</span>
-                      <strong className="prob-val ham-text">{result.ham_probability}%</strong>
-                    </div>
-                    <div className="prob-track">
-                      <div 
-                        className="prob-fill fill-ham"
-                        style={{ width: `${result.ham_probability}%` }}
-                      />
-                    </div>
+                  <div className="prob-track">
+                    <div className="prob-fill fill-ham" style={{ width: `${result.ham_probability}%` }} />
                   </div>
                 </div>
               </div>
 
-              {/* Diagnostic Metadata Grid */}
               <div className="meta-stats-grid">
                 <div className="meta-card">
-                  <span className="meta-card-label">Threat Severity</span>
-                  <span className={`meta-card-value ${result.prediction === 'SPAM' ? 'spam-text' : 'ham-text'}`}>
-                    {result.prediction === 'SPAM' 
-                      ? (result.confidence > 90 ? 'Critical' : 'Elevated') 
-                      : 'Minimal (Clean)'}
+                  <span className="meta-card-label">Risk Level</span>
+                  <span className={`meta-card-value ${isSpam ? 'spam-text' : 'ham-text'}`}>
+                    {isSpam ? (result.confidence > 90 ? 'High' : 'Medium') : 'Low'}
                   </span>
                 </div>
-
                 <div className="meta-card">
-                  <span className="meta-card-label">Inference Latency</span>
+                  <span className="meta-card-label">Latency</span>
                   <span className="meta-card-value font-mono">
-                    {scanLatency ? `${scanLatency} ms` : '~15 ms'}
+                    {scanLatency ? `${scanLatency} ms` : '--'}
                   </span>
-                </div>
-
-                <div className="meta-card">
-                  <span className="meta-card-label">Active Layers</span>
-                  <span className="meta-card-value">3x mLSTM + 1x sLSTM</span>
-                </div>
-
-                <div className="meta-card">
-                  <span className="meta-card-label">Token Limit</span>
-                  <span className="meta-card-value font-mono">50 Tokens Max</span>
                 </div>
               </div>
 
-              {/* Action Recommendation */}
-              <div className={`recommendation-box ${result.prediction === 'SPAM' ? 'rec-spam' : 'rec-ham'}`}>
-                <div className="rec-title">
-                  <IconShield size={16} />
-                  <span>Recommended Action:</span>
-                </div>
-                <p>
-                  {result.prediction === 'SPAM'
-                    ? 'Do NOT click any embedded hyperlinks or call attached contact numbers. Block the originating sender number and report to spam registry.'
-                    : 'This message matches typical human-to-human or authenticated automated service patterns. Safe to interact with.'}
-                </p>
+              <div className={`recommendation-box ${isSpam ? 'rec-spam' : 'rec-ham'}`}>
+                <strong>{isSpam ? 'Recommendation:' : 'Status:'}</strong>{' '}
+                {isSpam
+                  ? 'Avoid clicking links or calling numbers in this message. Block and report the sender.'
+                  : 'No spam indicators detected. Safe to read and reply.'}
               </div>
             </div>
           ) : (
-            <div className="result-placeholder-state">
+            <div className="empty-state">
               <div className="placeholder-icon-wrap">
-                <IconShield size={44} className="placeholder-shield" />
+                <IconShield size={38} />
               </div>
-              <h4>Awaiting SMS Sequence</h4>
-              <p>
-                Enter an SMS message on the left or select a sample from the test library above to execute real-time xLSTM neural classification.
-              </p>
-              <div className="feature-checklist">
-                <div className="check-item">
-                  <IconCheck size={14} className="check-icon" />
-                  <span>Multi-head mLSTM Covariance Memory</span>
-                </div>
-                <div className="check-item">
-                  <IconCheck size={14} className="check-icon" />
-                  <span>Stabilized sLSTM Exponential Gating</span>
-                </div>
-                <div className="check-item">
-                  <IconCheck size={14} className="check-icon" />
-                  <span>Sub-millisecond Pre-tokenization</span>
-                </div>
-              </div>
+              <h4>No message analyzed yet</h4>
+              <p>Enter an SMS message on the left or pick a sample above to see the prediction.</p>
             </div>
           )}
         </div>
